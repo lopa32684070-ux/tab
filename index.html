@@ -149,30 +149,27 @@ async function startMic(){
   const src=ctx.createMediaStreamSource(stream),hp=ctx.createBiquadFilter(),lp=ctx.createBiquadFilter(),an=ctx.createAnalyser(),buf=new Float32Array(4096);
   // filtros tiram ronco e chiado antes da análise
   hp.type="highpass";hp.frequency.value=65;lp.type="lowpass";lp.frequency.value=1500;an.fftSize=4096;src.connect(hp).connect(lp).connect(an);
-  let low=[0,0,0],floor=1,attack=0,hits=0,far=0,last=null,wait=0,ahead=-1;
+  let low=[0,0,0],floor=1,attack=0,hits=0,last=0;
   $("level").style.display="block";$("heard").textContent="Ouvindo. Toque a nota destacada.";
   mic={stream,src,t:setInterval(()=>{
    an.getFloatTimeDomainData(buf);
-   let e=0;for(let k=3072;k<4096;k++)e+=buf[k]*buf[k];const rms=Math.sqrt(e/1024),T=tuning();
+   let e=0;for(let k=2048;k<4096;k++)e+=buf[k]*buf[k];const rms=Math.sqrt(e/2048),T=tuning();
    // o limite sobe um pouco quando há ruído de fundo
    floor=rms<floor?rms:floor*1.0025;
    const gate=Math.max(T.min,Math.min(floor*3,T.min*5)),pos=v=>Math.max(0,Math.min(100,100+v*100/70)),bar=$("level").firstChild;
    bar.style.width=pos(20*Math.log10(rms||1e-6))+"%";bar.className=rms>=gate?"ok":"";$("level").lastChild.style.left=pos(20*Math.log10(gate))+"%";
-   // nova palhetada: o volume sobe em relação às leituras recentes
-   if(attack)attack--;if(rms>gate&&rms>Math.min(...low)*1.6)attack=12;low.push(rms);low.shift();
-   if(wait>0){wait--;return}
+   // uma palhetada vale uma nota: só conta outra após 200 ms e com novo aumento de volume
+   if(attack)attack--;
+   if(performance.now()-last>200&&rms>gate&&rms>Math.min(...low)*1.3)attack=12;
+   low.push(rms);low.shift();
    const f=rms>=gate?pitch(buf,ctx.sampleRate,T.clear):0,want=notes[i].m%12;
-   let ok=false,skip=-1;
-   if(f){const m=69+12*Math.log2(f/440),h=((Math.round(m)%12)+12)%12,fits=p=>Math.abs(((m-p)%12+18)%12-6)<=T.tol;
-    ok=fits(want);
-    // se você já passou adiante, procura nas 2 notas seguintes
-    if(!ok&&(last==null||!fits(last)))for(let k=i+1;k<=i+2&&k<notes.length;k++)if(fits(notes[k].m%12)){skip=k;break}
+   let ok=false;
+   if(f){const m=69+12*Math.log2(f/440),h=((Math.round(m)%12)+12)%12;
+    ok=Math.abs(((m-want)%12+18)%12-6)<=T.tol;
     $("heard").textContent="Ouvi "+NAMES[ok?want:h]+". Esperado "+NAMES[want]+"."}
-   // só avança logo depois de uma palhetada, com leituras seguidas iguais
-   hits=attack&&ok?hits+1:0;far=attack&&skip>=0?(skip==ahead?far+1:1):0;ahead=skip;
-   const hit=hits>=2,jump=far>=3;
-   if(hit||jump){if(jump)i=skip;last=notes[i].m%12;attack=0;hits=far=0;ahead=-1;wait=2;
-    if(i<notes.length-1)i++;else{i=0;last=null;if(!loop){stopMic();$("heard").textContent="Música completa!"}}
+   hits=attack&&ok?hits+1:0;
+   if(hits>=2){attack=hits=0;last=performance.now();
+    if(i<notes.length-1)i++;else{i=0;if(!loop){stopMic();$("heard").textContent="Música completa!"}}
     show()}
   },25)};
  }catch(err){stopMic();$("heard").textContent="Microfone indisponível aqui. Abra o link no navegador (Chrome ou Safari) e permita o microfone."}
