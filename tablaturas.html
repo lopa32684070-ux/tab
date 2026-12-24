@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tablaturas em movimento</title>
+<meta name="claude:search" content="Tocador de tablaturas de violão com várias músicas tradicionais. As notas rolam na tela, soam e acendem no braço do violão, com controle de velocidade e repetição.">
+<style>
+:root{--bg:#e8eef0;--card:#fff;--ink:#14262b;--line:#8fa3a8;--hot:#d6336c;--wood:#5a3524;--fret:#d9c9a3;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10191c;--card:#1a272b;--ink:#e8f1f2;--line:#587077;--hot:#ff6b9d;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10191c;--card:#1a272b;--ink:#e8f1f2;--line:#587077;--hot:#ff6b9d;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,serif}
+main{max-width:720px;margin:auto;padding:16px}
+h1{font-size:1.5rem;margin:4px 0 12px}
+#songs{display:flex;flex-wrap:wrap;gap:8px}
+button{font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px 13px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+svg{display:block;width:100%}
+#tab{touch-action:pan-y}
+#box{overflow-y:auto;background:var(--card);border-radius:12px;margin:14px 0}
+#neck{background:var(--wood);border-radius:6px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0}
+.bar button{display:flex;gap:6px;align-items:center}
+.bar svg{width:18px;height:18px;fill:currentColor}
+label{display:flex;gap:8px;align-items:center;flex:1;min-width:200px}
+input{flex:1;accent-color:var(--hot)}
+body.full{position:fixed;inset:0;overflow:auto;background:var(--bg)}
+.full h1,.full #songs,.full p{display:none}
+.full main{max-width:1100px;padding-top:calc(10px + env(safe-area-inset-top,0px))}
+</style>
+</head>
+<body>
+<main>
+<h1>Tablaturas em movimento</h1>
+<div id="songs"></div>
+<div class="bar"><label>Linhas <input id="rows" type="range" min="1" max="6" value="3"> <output id="rowsv">3</output></label><label>Notas por linha <input id="dens" type="range" min="1" max="10" value="6"></label></div>
+<div id="heard" role="status"></div>
+<div id="box"><svg id="tab" viewBox="0 0 360 300" role="img" aria-label="Tablatura"></svg></div>
+<svg id="neck" viewBox="0 0 360 120" role="img" aria-label="Braço do violão"></svg>
+<div class="bar">
+<button id="play"></button>
+<button id="stop"><svg viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4v16L9 12z"/></svg>Início</button>
+<button id="loop" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 6h10v3l5-4-5-4v3H5v8h2zm10 12H7v-3l-5 4 5 4v-3h12v-8h-2z"/></svg>Repetir</button>
+<button id="mic" aria-pressed="false"></button>
+<button id="mute" aria-pressed="false"></button>
+<button id="full" aria-pressed="false"></button>
+<label>Velocidade <input id="speed" type="range" min="40" max="180" value="90"> <output id="bpm">90</output></label>
+</div>
+<p>Toque na tablatura para avançar ou voltar. Os números são as casas; a linha de cima é a corda mizinha.</p>
+</main>
+<script>
+// formato: Nota+oitava:tempos (padrão 1)
+const S={
+"Ode à Alegria":"E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4:1.5 D4:.5 D4:2 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4:1.5 C4:.5 C4:2 D4 D4 E4 C4 D4 E4:.5 F4:.5 E4 C4 D4 E4:.5 F4:.5 E4 D4 C4 D4 G3:2 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4:1.5 C4:.5 C4:2",
+"Brilha, Estrelinha":"C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2 G4 G4 F4 F4 E4 E4 D4:2 G4 G4 F4 F4 E4 E4 D4:2 C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2",
+"Frère Jacques":"C4 D4 E4 C4 C4 D4 E4 C4 E4 F4 G4:2 E4 F4 G4:2 G4:.5 A4:.5 G4:.5 F4:.5 E4 C4 G4:.5 A4:.5 G4:.5 F4:.5 E4 C4 C4 G3 C4:2 C4 G3 C4:2",
+"Jingle Bells":"E4 E4 E4:2 E4 E4 E4:2 E4 G4 C4:1.5 D4:.5 E4:4 F4 F4 F4:1.5 F4:.5 F4 E4 E4 E4:.5 E4:.5 E4 D4 D4 E4 D4:2 G4:2 E4 E4 E4:2 E4 E4 E4:2 E4 G4 C4:1.5 D4:.5 E4:4 F4 F4 F4:1.5 F4:.5 F4 E4 E4 E4:.5 E4:.5 G4 G4 F4 D4 C4:4",
+"Noite Feliz":"G4:1.5 A4:.5 G4 E4:3 G4:1.5 A4:.5 G4 E4:3 D5:2 D5 B4:3 C5:2 C5 G4:3 A4:2 A4 C5:1.5 B4:.5 A4 G4:1.5 A4:.5 G4 E4:3 A4:2 A4 C5:1.5 B4:.5 A4 G4:1.5 A4:.5 G4 E4:3 D5:2 D5 F5:1.5 D5:.5 B4 C5:3 E5:3 C5 G4 E4 G4:1.5 F4:.5 D4 C4:3",
+"Parabéns pra Você":"D4:.75 D4:.25 E4 D4 G4 F#4:2 D4:.75 D4:.25 E4 D4 A4 G4:2 D4:.75 D4:.25 D5 B4 G4 F#4 E4:2 C5:.75 C5:.25 B4 G4 A4 G4:3"
+};
+const OPEN=[64,59,55,50,45,40],STEP={C:0,D:2,E:4,F:5,G:7,A:9,B:11},W=56,$=id=>document.getElementById(id);
+const ICON={play:'<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg>Tocar',pause:'<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>Pausar'};
+let notes=[],i=0,timer=null,ctx=null,loop=false,muted=false,master=null;
+function parse(t){return t.split(" ").map(w=>{const [n,d=1]=w.split(":"),m=12*(+n.slice(-1)+1)+STEP[n[0]]+(n[1]=="#"?1:0),s=OPEN.findIndex(o=>m>=o),note={m,s,f:m-OPEN[s],d:+d};return note})}
+const el=(tag,a,txt="")=>`<${tag} ${Object.entries(a).map(([k,v])=>`${k}="${v}"`).join(" ")}>${txt}</${tag}>`;
+const line=(x1,y1,x2,y2,c,w=1)=>el("line",{x1,y1,x2,y2,stroke:c,"stroke-width":w});
+const text=(x,y,t,fill,sz=15)=>el("text",{x,y,fill,"font-size":sz,"text-anchor":"middle","font-weight":"bold"},t);
+let first=0;
+function layout(){
+ const w=64-$("dens").value*4.6;let x=0,r=0;
+ notes.forEach(n=>{const sp=w*Math.max(.8,Math.min(n.d,2.5));if(x+sp>336){r++;x=0}n.r=r;n.x=32+x+sp/2;x+=sp});
+}
+function drawTab(){
+ const total=notes[notes.length-1].r+1,N=Math.min(+$("rows").value,total),box=$("box");
+ let h="";
+ for(let r=0;r<total;r++)for(let s=0;s<6;s++){const y=16+r*96+s*14;h+=line(20,y,372,y,"var(--line)")+text(10,y+4,"eBGDAE"[s],"var(--ink)",10)}
+ notes.forEach((n,k)=>{const r=n.r;const y=16+r*96+n.s*14;h+=el("circle",{cx:n.x,cy:y,r:8,fill:k==i?"var(--hot)":"var(--card)"})+text(n.x,y+4.5,n.f,k==i?"var(--card)":"var(--ink)",13)});
+ $("tab").setAttribute("viewBox","0 0 376 "+Math.ceil(total/N)*N*96);$("tab").innerHTML=h;
+ const rh=96*box.clientWidth/376;box.style.height=N*rh+"px";
+ box.scrollTop=Math.floor(notes[i].r/N)*N*rh;
+}
+function show(){
+ const n=notes[i];drawTab();
+ let h="";for(let f=0;f<=10;f++)h+=line(30+f*32,10,30+f*32,100,"var(--fret)",f?2:6)+(f?text(14+f*32,115,f,"#f3e9d2",11):"");
+ for(let s=0;s<6;s++)h+=line(0,15+s*16,360,15+s*16,"#e8e8e8",.6+s*.3);
+ h+=el("circle",{cx:n.f?14+n.f*32:16,cy:15+n.s*16,r:9,fill:n.f?"#ff4f8b":"none",stroke:"#ff4f8b","stroke-width":3});
+ $("neck").innerHTML=h;
+}
+// corda dedilhada (Karplus-Strong)
+function pluck(m,dur){
+ const sr=ctx.sampleRate,len=Math.floor(sr*Math.min(dur+.4,2)),p=Math.round(sr/(440*2**((m-69)/12))),b=ctx.createBuffer(1,len,sr),d=b.getChannelData(0);
+ for(let k=0;k<len;k++)d[k]=k<p?Math.random()*2-1:.498*(d[k-p]+d[k-p+1]);
+ const src=ctx.createBufferSource(),g=ctx.createGain();src.buffer=b;g.gain.setValueAtTime(.5,ctx.currentTime);g.gain.linearRampToValueAtTime(0,ctx.currentTime+len/sr);src.connect(g).connect(master);src.start();
+}
+function step(){
+ const n=notes[i],sec=n.d*60/$("speed").value;show();pluck(n.m,sec);
+ timer=setTimeout(()=>{if(i<notes.length-1){i++;step()}else{i=0;if(loop)step();else{pause();show()}}},sec*1000);
+}
+function pause(){stopMic();clearTimeout(timer);timer=null;$("play").innerHTML=ICON.play}
+function play(){ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();if(!master){master=ctx.createGain();master.connect(ctx.destination)}master.gain.value=muted?0:1;$("play").innerHTML=ICON.pause;step()}
+function load(name,btn){pause();i=0;notes=parse(S[name]);[...$("songs").children].forEach(b=>b.setAttribute("aria-pressed",b==btn));layout();show()}
+Object.keys(S).forEach(k=>{const b=document.createElement("button");b.textContent=k;b.onclick=()=>load(k,b);$("songs").appendChild(b)});
+$("play").onclick=()=>timer?pause():play();
+$("stop").onclick=()=>{pause();i=0;show()};
+$("loop").onclick=e=>{loop=!loop;e.currentTarget.setAttribute("aria-pressed",loop)};
+$("speed").oninput=e=>$("bpm").value=e.target.value;
+$("tab").onclick=e=>{const r=$("tab").getBoundingClientRect(),k0=376/r.width,x=(e.clientX-r.left)*k0,row=first+Math.floor((e.clientY-r.top)*k0/96),was=timer,dist=n=>Math.abs(n.r-row)*1000+Math.abs(n.x-x);pause();i=notes.reduce((best,n,k)=>dist(n)<dist(notes[best])?k:best,0);show();if(was)play()};
+const svg=(d,t)=>`<svg viewBox="0 0 24 24"><path d="${d}"/></svg>${t}`,SPK="M3 9v6h4l6 5V4L7 9z";
+function drawMute(){$("mute").innerHTML=muted?svg(SPK+"M15 9.4l1.4-1.4 2.6 2.6L21.600 8 23 9.400 20.400 12 23 14.600 21.600 16 19 13.400 16.400 16 15 14.600 17.600 12z","Ativar som"):svg(SPK+"M15 8.500a5 5 0 010 7z","Silenciar");$("mute").setAttribute("aria-pressed",muted)}
+function setFull(on){document.body.classList.toggle("full",on);$("full").setAttribute("aria-pressed",on);$("full").innerHTML=on?svg("M8 3h2v7H3V8h5zM14 3h2v5h5v2h-7zM3 14h7v7H8v-5H3zM14 14h7v2h-5v5h-2z","Sair da tela cheia"):svg("M3 3h7v2H5v5H3zM14 3h7v7h-2V5h-5zM3 14h2v5h5v2H3zM19 14h2v7h-7v-2h5z","Tela cheia")}
+$("mute").onclick=()=>{muted=!muted;if(master)master.gain.value=muted?0:1;drawMute()};
+$("full").onclick=()=>{const on=!document.body.classList.contains("full"),d=document.documentElement;setFull(on);try{const p=on?d.requestFullscreen&&d.requestFullscreen():document.fullscreenElement&&document.exitFullscreen();if(p)p.catch(()=>{})}catch(e){}};
+document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement)setFull(false)});
+drawMute();setFull(false);
+addEventListener("resize",()=>drawTab());
+
+// modo escuta: detecta a altura da nota pelo microfone
+let mic=null,listening=false;
+const NAMES=["Dó","Dó#","Ré","Ré#","Mi","Fá","Fá#","Sol","Sol#","Lá","Lá#","Si"];
+function micButton(){$("mic").innerHTML=svg("M12 2a3.500 3.500 0 013.500 3.500v6a3.500 3.500 0 01-7 0v-6A3.500 3.500 0 0112 2zM5 11h2a5 5 0 0010 0h2a7 7 0 01-6 6.900V22h-2v-4.100A7 7 0 015 11z",listening?"Parar de ouvir":"Ouvir meu violão");$("mic").setAttribute("aria-pressed",listening)}
+function stopMic(){if(mic){clearInterval(mic.t);mic.stream.getTracks().forEach(t=>t.stop());mic.src.disconnect();mic=null}if(listening){listening=false;$("heard").textContent="";micButton()}}
+function pitch(b,sr){
+ const N=1024,max=Math.min(1000,Math.floor(sr/80)),c=[];let top=0;
+ for(let l=0;l<max;l++){let a=0,m=0;for(let k=0;k<N;k++){a+=b[k]*b[k+l];m+=b[k]*b[k]+b[k+l]*b[k+l]}c[l]=m?2*a/m:0}
+ let l=1;while(l<max&&c[l]>0)l++;
+ for(let k=l;k<max;k++)top=Math.max(top,c[k]);
+ if(top<.8)return 0;
+ while(l<max&&c[l]<top*.9)l++;
+ while(l+1<max&&c[l+1]>c[l])l++;
+ const a=c[l-1],m=c[l],z=c[l+1]||m,den=a-2*m+z;
+ return sr/(l+(den?(a-z)/(2*den):0));
+}
+async function startMic(){
+ pause();listening=true;micButton();$("heard").textContent="Permita o microfone…";
+ try{
+  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  if(!listening){stream.getTracks().forEach(t=>t.stop());return}
+  const src=ctx.createMediaStreamSource(stream),an=ctx.createAnalyser(),buf=new Float32Array(4096);an.fftSize=4096;src.connect(an);
+  let prev=0,attack=true,hits=0,last=null;
+  $("heard").textContent="Ouvindo. Toque a nota destacada.";
+  mic={stream,src,t:setInterval(()=>{
+   an.getFloatTimeDomainData(buf);
+   const x=buf.subarray(2048);let e=0;x.forEach(v=>e+=v*v);const rms=Math.sqrt(e/x.length);
+   if(rms>.02&&rms>prev*1.4)attack=true;prev=rms;
+   if(rms<.01){hits=0;attack=true;return}
+   const f=pitch(x,ctx.sampleRate);if(!f){hits=0;return}
+   const h=((Math.round(69+12*Math.log2(f/440))%12)+12)%12,want=notes[i].m%12;
+   $("heard").textContent="Ouvi "+NAMES[h]+". Esperado "+NAMES[want]+".";
+   hits=h==want&&(attack||want!=last)?hits+1:0;
+   if(hits>=2){last=want;attack=false;hits=0;
+    if(i<notes.length-1)i++;else{i=0;if(!loop){stopMic();$("heard").textContent="Música completa!"}}
+    show()}
+  },70)};
+ }catch(err){stopMic();$("heard").textContent="Microfone indisponível aqui. Abra o link no navegador (Chrome ou Safari) e permita o microfone."}
+}
+$("mic").onclick=()=>listening?stopMic():startMic();
+micButton();
+$("rows").oninput=e=>{$("rowsv").value=e.target.value;drawTab()};
+$("dens").oninput=()=>{layout();drawTab()};
+load("Ode à Alegria",$("songs").firstChild);pause();
+</script>
+</body>
+</html>
