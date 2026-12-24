@@ -28,6 +28,10 @@ input{flex:1;accent-color:var(--hot)}
 body.full{position:fixed;inset:0;overflow:auto;background:var(--bg)}
 .full h1,.full #songs,.full p{display:none}
 .full main{max-width:1100px;padding-top:calc(10px + env(safe-area-inset-top,0px))}
+#level{display:none;position:relative;height:10px;border:1px solid var(--line);border-radius:5px;background:var(--card);margin:0 0 6px}
+#level i{display:block;height:100%;width:0;border-radius:5px;background:var(--line)}
+#level i.ok{background:var(--hot)}
+#level b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
 </style>
 </head>
 <body>
@@ -35,6 +39,8 @@ body.full{position:fixed;inset:0;overflow:auto;background:var(--bg)}
 <h1>Tablaturas em movimento</h1>
 <div id="songs"></div>
 <div class="bar"><label>Linhas <input id="rows" type="range" min="1" max="6" value="3"> <output id="rowsv">3</output></label><label>Notas por linha <input id="dens" type="range" min="1" max="10" value="6"></label></div>
+<div class="bar"><label>Sensibilidade do microfone <input id="sens" type="range" min="1" max="10" value="6"> <output id="sensv">6</output></label></div>
+<div id="level" aria-hidden="true"><i></i><b></b></div>
 <div id="heard" role="status"></div>
 <div id="box"><svg id="tab" viewBox="0 0 360 300" role="img" aria-label="Tablatura"></svg></div>
 <svg id="neck" viewBox="0 0 360 120" role="img" aria-label="Braço do violão"></svg>
@@ -119,17 +125,20 @@ addEventListener("resize",()=>drawTab());
 let mic=null,listening=false;
 const NAMES=["Dó","Dó#","Ré","Ré#","Mi","Fá","Fá#","Sol","Sol#","Lá","Lá#","Si"];
 function micButton(){$("mic").innerHTML=svg("M12 2a3.500 3.500 0 013.500 3.500v6a3.500 3.500 0 01-7 0v-6A3.500 3.500 0 0112 2zM5 11h2a5 5 0 0010 0h2a7 7 0 01-6 6.900V22h-2v-4.100A7 7 0 015 11z",listening?"Parar de ouvir":"Ouvir meu violão");$("mic").setAttribute("aria-pressed",listening)}
-function stopMic(){if(mic){clearInterval(mic.t);mic.stream.getTracks().forEach(t=>t.stop());mic.src.disconnect();mic=null}if(listening){listening=false;$("heard").textContent="";micButton()}}
-function pitch(b,sr){
- const N=1024,max=Math.min(1000,Math.floor(sr/80)),c=[];let top=0;
- for(let l=0;l<max;l++){let a=0,m=0;for(let k=0;k<N;k++){a+=b[k]*b[k+l];m+=b[k]*b[k]+b[k+l]*b[k+l]}c[l]=m?2*a/m:0}
+function stopMic(){if(mic){clearInterval(mic.t);mic.stream.getTracks().forEach(t=>t.stop());mic.src.disconnect();mic=null}$("level").style.display="none";if(listening){listening=false;$("heard").textContent="";micButton()}}
+// sensibilidade: volume mínimo, nitidez exigida e folga de afinação (em semitons)
+function tuning(){const v=+$("sens").value;return{min:.02*Math.pow(.04,(v-1)/9),clear:.9-.03*v,tol:.45+.02*v}}
+// altura pelo método McLeod (autocorrelação normalizada)
+function pitch(b,sr,clear){
+ const N=2048,max=Math.min(b.length-N,Math.floor(sr/70)),o=b.length-N-max,c=[];let top=0,mean=0;
+ for(let k=o;k<b.length;k++)mean+=b[k];mean/=N+max;
+ for(let l=0;l<max;l++){let a=0,m=0;for(let k=o;k<o+N;k++){const x=b[k]-mean,y=b[k+l]-mean;a+=x*y;m+=x*x+y*y}c[l]=m?2*a/m:0}
  let l=1;while(l<max&&c[l]>0)l++;
- for(let k=l;k<max;k++)top=Math.max(top,c[k]);
- if(top<.8)return 0;
- while(l<max&&c[l]<top*.9)l++;
- while(l+1<max&&c[l+1]>c[l])l++;
- const a=c[l-1],m=c[l],z=c[l+1]||m,den=a-2*m+z;
- return sr/(l+(den?(a-z)/(2*den):0));
+ for(let k=l;k<max-1;k++)if(c[k]>=c[k-1]&&c[k]>=c[k+1])top=Math.max(top,c[k]);
+ if(top<clear)return 0;
+ while(l<max-1&&!(c[l]>=top*.9&&c[l]>=c[l-1]&&c[l]>=c[l+1]))l++;
+ const p=c[l-1],m=c[l],z=c[l+1],den=p-2*m+z;
+ return sr/(l+(den?(p-z)/(2*den):0));
 }
 async function startMic(){
  pause();listening=true;micButton();$("heard").textContent="Permita o microfone…";
@@ -137,26 +146,38 @@ async function startMic(){
   ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();
   const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
   if(!listening){stream.getTracks().forEach(t=>t.stop());return}
-  const src=ctx.createMediaStreamSource(stream),an=ctx.createAnalyser(),buf=new Float32Array(4096);an.fftSize=4096;src.connect(an);
-  let prev=0,attack=true,hits=0,last=null;
-  $("heard").textContent="Ouvindo. Toque a nota destacada.";
+  const src=ctx.createMediaStreamSource(stream),hp=ctx.createBiquadFilter(),lp=ctx.createBiquadFilter(),an=ctx.createAnalyser(),buf=new Float32Array(4096);
+  // filtros tiram ronco e chiado antes da análise
+  hp.type="highpass";hp.frequency.value=65;lp.type="lowpass";lp.frequency.value=1500;an.fftSize=4096;src.connect(hp).connect(lp).connect(an);
+  let env=0,floor=1,attack=true,votes=[],last=null,wait=0;
+  $("level").style.display="block";$("heard").textContent="Ouvindo. Toque a nota destacada.";
   mic={stream,src,t:setInterval(()=>{
    an.getFloatTimeDomainData(buf);
-   const x=buf.subarray(2048);let e=0;x.forEach(v=>e+=v*v);const rms=Math.sqrt(e/x.length);
-   if(rms>.02&&rms>prev*1.4)attack=true;prev=rms;
-   if(rms<.01){hits=0;attack=true;return}
-   const f=pitch(x,ctx.sampleRate);if(!f){hits=0;return}
-   const h=((Math.round(69+12*Math.log2(f/440))%12)+12)%12,want=notes[i].m%12;
-   $("heard").textContent="Ouvi "+NAMES[h]+". Esperado "+NAMES[want]+".";
-   hits=h==want&&(attack||want!=last)?hits+1:0;
-   if(hits>=2){last=want;attack=false;hits=0;
+   let e=0;for(let k=2048;k<4096;k++)e+=buf[k]*buf[k];const rms=Math.sqrt(e/2048),T=tuning();
+   // o limite sobe um pouco quando há ruído de fundo
+   floor=rms<floor?rms:floor*1.004;
+   const gate=Math.max(T.min,Math.min(floor*2,T.min*3)),pos=v=>Math.max(0,Math.min(100,100+v*100/70)),bar=$("level").firstChild;
+   bar.style.width=pos(20*Math.log10(rms||1e-6))+"%";bar.className=rms>=gate?"ok":"";$("level").lastChild.style.left=pos(20*Math.log10(gate))+"%";
+   if(rms>gate&&rms>env*1.3)attack=true;env=env*.7+rms*.3;
+   if(wait>0){wait--;return}
+   const f=rms>=gate?pitch(buf,ctx.sampleRate,T.clear):0,want=notes[i].m%12;
+   let ok=false;
+   if(f){const m=69+12*Math.log2(f/440),h=((Math.round(m)%12)+12)%12,off=((m-want)%12+18)%12-6;
+    ok=Math.abs(off)<=T.tol;
+    $("heard").textContent="Ouvi "+NAMES[ok?want:h]+". Esperado "+NAMES[want]+"."}
+   if(rms<gate)attack=true;
+   // confirma com 2 acertos entre as últimas 4 leituras
+   votes.push(ok&&(attack||want!=last));if(votes.length>4)votes.shift();
+   if(votes.filter(Boolean).length>=2){last=want;attack=false;votes=[];wait=3;
     if(i<notes.length-1)i++;else{i=0;if(!loop){stopMic();$("heard").textContent="Música completa!"}}
     show()}
-  },70)};
+  },40)};
  }catch(err){stopMic();$("heard").textContent="Microfone indisponível aqui. Abra o link no navegador (Chrome ou Safari) e permita o microfone."}
 }
 $("mic").onclick=()=>listening?stopMic():startMic();
 micButton();
+try{const v=localStorage.getItem("sens");if(v)$("sens").value=$("sensv").value=v}catch(e){}
+$("sens").oninput=e=>{$("sensv").value=e.target.value;try{localStorage.setItem("sens",e.target.value)}catch(x){}};
 $("rows").oninput=e=>{$("rowsv").value=e.target.value;drawTab()};
 $("dens").oninput=()=>{layout();drawTab()};
 load("Ode à Alegria",$("songs").firstChild);pause();
